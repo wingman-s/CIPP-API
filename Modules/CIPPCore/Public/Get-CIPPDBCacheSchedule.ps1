@@ -32,13 +32,16 @@ function Get-CIPPDBCacheSchedule {
                 'Roles'
                 'RoleDefinitions'
                 'RoleAssignments'
+                'GDAPAccessAssignments'
                 'AdministrativeUnits'
                 'AdminConsentRequestPolicy'
                 'AuthorizationPolicy'
                 'AuthenticationMethodsPolicy'
                 'SecurityDefaults'
                 'DirectoryRecommendations'
+                'DirectoryRecommendationConfiguration'
                 'CrossTenantAccessPolicy'
+                'CrossTenantPartners'
                 'DefaultAppManagementPolicy'
                 'ActivityBasedTimeoutPolicy'
                 'Settings'
@@ -65,6 +68,7 @@ function Get-CIPPDBCacheSchedule {
                 'CopilotAdminSettings'
                 'CopilotPolicySettings'
                 'SelfServicePurchaseProducts'
+                'IntegratedApps'
                 'MoeraDmarc'
                 'DomainAnalyser'
                 'ServiceHealthOverviews'
@@ -81,12 +85,14 @@ function Get-CIPPDBCacheSchedule {
                 'ExoTransportRules'
                 'ExoDkimSigningConfig'
                 'ExoOrganizationConfig'
+                'ExoActiveSyncOrganizationSettings'
                 'ExoAcceptedDomains'
                 'ExoHostedContentFilterPolicy'
                 'ExoHostedOutboundSpamFilterPolicy'
                 'ExoQuarantinePolicy'
                 'ExoRemoteDomain'
                 'ExoSharingPolicy'
+                'ExoOrganizationRelationship'
                 'ExoAdminAuditLogConfig'
                 'ExoPresetSecurityPolicy'
                 'ExoTenantAllowBlockList'
@@ -112,16 +118,19 @@ function Get-CIPPDBCacheSchedule {
                 'ExoMailContacts'
                 'ExoTenantAllowBlockListSpoofItems'
                 'ExoPhishSimConfig'
+                'ExoSecOpsConfig'
             )
         }
         ExchangeData                     = @{
             License = 'Exchange'
             Types   = @(
                 'CASMailboxes'
+                'ExoMailboxAuditBypass'
                 'MailboxUsage'
                 'MailTrafficSummary'
                 'OfficeActivations'
                 'HVEAccounts'
+                'MobileDevices'
             )
         }
         Mailboxes                        = @{ License = 'Exchange' }
@@ -133,6 +142,7 @@ function Get-CIPPDBCacheSchedule {
                 'AppCredentialChanges'
                 'ServicePrincipalRoleChanges'
                 'DelegatedGrantChanges'
+                'LicenseChanges'
                 'NetworkAccess'
                 'NetworkAccessFiltering'
             )
@@ -165,11 +175,13 @@ function Get-CIPPDBCacheSchedule {
                 'IntuneApplications'
                 'IntuneAssignmentFilters'
                 'ManagedDeviceEncryptionStates'
+                'ManagedDeviceProtectionStates'
                 'IntuneAppProtectionPolicies'
                 'IntuneScripts'
                 'IntuneReusableSettings'
                 'MDEOnboarding'
                 'AutopilotDeploymentProfiles'
+                'AutopilotDeviceModels'
                 'DeviceEnrollmentConfigurations'
                 'IntuneDeviceManagementSettings'
                 'IntuneDataProcessorOnboarding'
@@ -192,9 +204,11 @@ function Get-CIPPDBCacheSchedule {
             )
         }
         Defender                         = @{
-            License = 'DefenderForEndpoint'
+            License = 'DefenderVulnerabilityManagement'
             Types   = @(
                 'DefenderCVEs'
+                'DefenderMachines'
+                'DefenderIndicators'
             )
         }
         DefenderForOffice365             = @{

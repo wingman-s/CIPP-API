@@ -32,6 +32,7 @@ BeforeAll {
         param($Uri, $Method, $Body, $ContentType, [switch]$SkipHttpErrorCheck)
     }
 
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Functions/Get-CIPPHostname.ps1')
     . $FunctionPath
 
     function New-TokenExchangeRequest {
@@ -40,8 +41,9 @@ BeforeAll {
             [string]$AppId = 'sam-app-id'
         )
         [pscustomobject]@{
-            Params = @{ CIPPEndpoint = 'ExecTokenExchange' }
-            Body   = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'ExecTokenExchange' }
+            Headers = @{ 'x-ms-original-url' = 'https://cipp.example.com/api/ExecTokenExchange' }
+            Body    = [pscustomobject]@{
                 tokenUrl     = $TokenUrl
                 tenantId     = $AppId
                 tokenRequest = [pscustomobject]@{
@@ -58,7 +60,7 @@ BeforeAll {
 Describe 'Invoke-ExecTokenExchange certificate assertion audience' {
     BeforeEach {
         $script:SavedEnv = @{}
-        foreach ($Name in 'CertificateAuthMode', 'ApplicationSecret', 'TenantID', 'AzureWebJobsStorage', 'NonLocalHostAzurite') {
+        foreach ($Name in 'CertificateAuthMode', 'ApplicationSecret', 'TenantID', 'AzureWebJobsStorage', 'NonLocalHostAzurite', 'ApplicationID') {
             $script:SavedEnv[$Name] = [Environment]::GetEnvironmentVariable($Name)
         }
         # Partner tenant GUID - the regression was using this as aud instead of tokenUrl.
@@ -67,6 +69,7 @@ Describe 'Invoke-ExecTokenExchange certificate assertion audience' {
         $env:ApplicationSecret = 'AppSecret'
         Remove-Item env:AzureWebJobsStorage -ErrorAction SilentlyContinue
         Remove-Item env:NonLocalHostAzurite -ErrorAction SilentlyContinue
+        Remove-Item env:ApplicationID -ErrorAction SilentlyContinue
 
         Mock Write-LogMessage {}
         Mock Get-CippKeyVaultName { 'test-kv' }

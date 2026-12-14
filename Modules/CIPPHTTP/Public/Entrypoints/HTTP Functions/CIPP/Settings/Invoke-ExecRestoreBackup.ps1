@@ -17,12 +17,17 @@ function Invoke-ExecRestoreBackup {
     # Only tables a CIPP backup contains (New-CIPPBackup) may be restored; keep the two lists in step.
     $RestorableTables = @(
         'AppPermissions', 'AccessRoleGroups', 'allowedAppRoles', 'ApiClients', 'CippReplacemap', 'CustomPowershellScripts',
-        'CustomData', 'CustomRoles', 'Config', 'CommunityRepos', 'Domains', 'GraphPresets', 'GDAPRoles', 'GDAPRoleTemplates',
-        'ExcludedLicenses', 'templates', 'standards', 'SchedulerConfig', 'Extensions', 'WebhookRules', 'ScheduledTasks',
-        'DeltaQueries', 'TenantProperties', 'TenantGroups', 'TenantGroupMembers', 'PartnerTenants', 'BaselineRollouts',
-        'Baselines', 'BaselineRolloutState', 'Tenants', 'AccessIPRanges', 'allowedUsers'
+        'CustomData', 'CustomDataMappings', 'CustomRoles', 'Config', 'CommunityRepos', 'Domains', 'GraphPresets',
+        'GDAPRoles', 'GDAPRoleTemplates', 'ExcludedLicenses', 'templates', 'standards', 'SchedulerConfig', 'Extensions',
+        'Extensionsconfig', 'CippMapping', 'WebhookRules', 'ScheduledTasks', 'DeltaQueries', 'TenantProperties',
+        'TenantGroups', 'TenantGroupMembers', 'PartnerTenants', 'BaselineRollouts', 'Baselines', 'BaselineRolloutState',
+        'BecReports', 'BecResults', 'NhiReports', 'NhiResults', 'Settings', 'trustedIps', 'FeatureFlags', 'SAMRoles',
+        'CveExceptions', 'CyberInsuranceAttestations', 'ShadowAIConfig', 'AuditLogUserExclusions', 'LicensePricing',
+        'CippReportTemplates', 'DiagnosticsPresets', 'AlertSnooze', 'UserSettings', 'tenantMode',
+        'IntegratedAppPackages', 'BaselineAlignment', 'tenantDrift', 'GDAPInvites', 'OffboardingSnapshots', 'Tenants',
+        'AccessIPRanges', 'allowedUsers'
     )
-    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'allowedUsers', 'ApiClients', 'CustomRoles') # tables that require superadmin to restore
+    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'allowedUsers', 'ApiClients', 'CustomRoles', 'SAMRoles', 'tenantMode') # tables that require superadmin to restore
     $SkippedTables = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
     # Request permissions follow role impersonation and API client roles.
@@ -57,16 +62,15 @@ function Invoke-ExecRestoreBackup {
                     throw "Failed to parse backup JSON: $($_.Exception.Message)"
                 }
 
-                $SelectedTypes = $Request.Body.SelectedTypes
-                if ($SelectedTypes -and $SelectedTypes.Count -gt 0) {
-                    $BackupData = $BackupData | Where-Object {
-                        $item = $_
-                        if ($item.table -eq 'templates') {
-                            $typeKey = "templates:$($item.PartitionKey)"
-                        } else {
-                            $typeKey = $item.table
-                        }
-                        $SelectedTypes -contains $typeKey
+                # Categories restored whole (table, or templates:<PartitionKey>)
+                $SelectedTypes = @($Request.Body.SelectedTypes)
+                # Single rows ('table|PartitionKey|RowKey') from categories that are only partly selected
+                $SelectedItems = $Request.Body.SelectedItems
+                if ($Request.Body.SelectedTypes -or $null -ne $SelectedItems) {
+                    $ItemSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($SelectedItems), [System.StringComparer]::Ordinal)
+                    $BackupData = foreach ($item in $BackupData) {
+                        $typeKey = if ($item.table -eq 'templates') { "templates:$($item.PartitionKey)" } else { $item.table }
+                        if ($SelectedTypes -contains $typeKey -or $ItemSet.Contains("$($item.table)|$($item.PartitionKey)|$($item.RowKey)")) { $item }
                     }
                 }
                 $RestoredCount = 0
@@ -116,7 +120,7 @@ function Invoke-ExecRestoreBackup {
                 }
                 $Table = Get-CippTable -tablename $line.table
                 $ht2 = @{}
-                $line.psobject.properties | Where-Object { $_.Name -ne 'table' } | ForEach-Object {
+                $line.psobject.properties | Where-Object { $_.Name -notin 'table', 'CompleteSnapshotHash' } | ForEach-Object {
                     $val = $_.Value
                     $ht2[$_.Name] = if ($null -ne $val -and $AzureTableTypes -contains $val.GetType()) { $val } else { [string]$val }
                 }
@@ -136,6 +140,8 @@ function Invoke-ExecRestoreBackup {
         $body = [pscustomobject]@{'Results' = "Backup restore failed: $($_.Exception.Message)" }
     }
 
+    # A restore can replace role definitions and IP ranges
+    if ($RestoredCount) { Clear-CippAccessScopeCache }
 
     return ([HttpResponseContext]@{
             StatusCode = $StatusCode

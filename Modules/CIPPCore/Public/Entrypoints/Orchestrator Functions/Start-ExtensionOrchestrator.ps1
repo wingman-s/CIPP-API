@@ -9,14 +9,14 @@ function Start-ExtensionOrchestrator {
     param()
 
     $Table = Get-CIPPTable -TableName Extensionsconfig
-    $ExtensionConfig = (Get-AzDataTableEntity @Table).config
+    $ExtensionConfig = (Get-CIPPAzDataTableEntity @Table).config
     if ($ExtensionConfig -and (Test-Json -Json $ExtensionConfig)) {
         $Configuration = ($ExtensionConfig | ConvertFrom-Json)
     } else {
         $Configuration = @{}
     }
 
-    Write-Host 'Started Scheduler for Extensions'
+    Write-Information 'Started Scheduler for Extensions'
 
     # NinjaOne Extension
     if ($Configuration.NinjaOne.Enabled -eq $true) {

@@ -12,7 +12,11 @@ function Invoke-CustomDataSync {
     }
 
     Write-Information "Found $($Mappings.Count) Custom Data mappings"
-    $Mappings = $Mappings | Where-Object { ($_.sourceType.value -eq 'reportingDb' -or $_.sourceType.value -eq 'extensionSync') -and ($_.tenantFilter.value -contains $TenantFilter -or $_.tenantFilter.value -contains 'AllTenants') }
+    $Mappings = @($Mappings | Where-Object { ($_.sourceType.value -eq 'reportingDb' -or $_.sourceType.value -eq 'extensionSync') } | Where-Object {
+            # Expand tenant groups so group-scoped mappings match their member tenants
+            $TenantValues = @(if ('Group' -in @($_.tenantFilter.type)) { (Expand-CIPPTenantGroups -TenantFilter $_.tenantFilter).value } else { $_.tenantFilter.value })
+            $TenantFilter -in $TenantValues -or 'AllTenants' -in $TenantValues
+        })
 
     if ($Mappings.Count -eq 0) {
         Write-Warning "No Custom Data mappings found for tenant $TenantFilter"
@@ -83,7 +87,7 @@ function Invoke-CustomDataSync {
         foreach ($Row in $Rows) {
             #Write-Warning 'Processing row'
             #Write-Information ($Row | ConvertTo-Json -Depth 10)
-            Write-Host "Comparing $SourceMatchProperty $($Row.$SourceMatchProperty) to $($DirectoryObjects.Count) directory objects on $DestinationMatchProperty"
+            Write-Information "Comparing $SourceMatchProperty $($Row.$SourceMatchProperty) to $($DirectoryObjects.Count) directory objects on $DestinationMatchProperty"
             if ($DestinationMatchProperty.Count -gt 1) {
                 foreach ($Prop in $DestinationMatchProperty) {
                     $DirectoryObject = $DirectoryObjects | Where-Object { $_.$Prop -eq $Row.$SourceMatchProperty }
@@ -103,7 +107,7 @@ function Invoke-CustomDataSync {
 
                 # check if key in patch objects already exists otherwise create one with object url
                 if (!$PatchObjects.ContainsKey($ObjectUrl)) {
-                    Write-Host "Creating new object for $($ObjectUrl)"
+                    Write-Information "Creating new object for $($ObjectUrl)"
                     $PatchObjects[$ObjectUrl] = @{}
                 }
 
@@ -111,11 +115,11 @@ function Invoke-CustomDataSync {
                     if ($CustomDataAttribute -match '\.') {
                         $Props = @($CustomDataAttribute -split '\.')
                         if (!$PatchObjects[$ObjectUrl].ContainsKey($Props[0])) {
-                            Write-Host "Creating new object for $($Props[0])"
+                            Write-Information "Creating new object for $($Props[0])"
                             $PatchObjects[$ObjectUrl][$Props[0]] = @{}
                         }
                         if (!$PatchObjects[$ObjectUrl][$Props[0]].ContainsKey($Props[1])) {
-                            Write-Host "Creating new object for $($Props[1])"
+                            Write-Information "Creating new object for $($Props[1])"
                             $PatchObjects[$ObjectUrl][$Props[0]][$Props[1]] = $Row.$ExtensionSyncProperty
                         }
                     } else {
@@ -157,13 +161,20 @@ function Invoke-CustomDataSync {
             })
     }
 
-    Write-Host ($BulkRequests | ConvertTo-Json -Depth 10)
+    Write-Information ($BulkRequests | ConvertTo-Json -Depth 10)
     if ($BulkRequests.Count -gt 0) {
         Write-Information "Sending $($BulkRequests.Count) requests to Graph API"
-        $Responses = New-GraphBulkRequest -tenantid $TenantFilter -Requests @($BulkRequests)
-        if ($Responses | Where-Object { $_.statusCode -ne 204 }) {
-            Write-Warning 'Some requests failed'
-            Write-Information ($Responses | Where-Object { $_.status -ne 204 } | ConvertTo-Json -Depth 10)
+        try {
+            $Responses = @(New-GraphBulkRequest -tenantid $TenantFilter -Requests @($BulkRequests))
+            $FailedResponses = @($Responses.Where({ $_.status -ne 204 -and $_.status -ne 200 }))
+            if ($FailedResponses.Count -gt 0) {
+                Write-Warning 'Some requests failed'
+                Write-Information ($FailedResponses | ConvertTo-Json -Depth 10)
+                Write-LogMessage -API 'CustomDataSync' -tenant $TenantFilter -message "Custom data sync updated $($BulkRequests.Count - $FailedResponses.Count) of $($BulkRequests.Count) object(s); $($FailedResponses.Count) failed" -Sev 'Warning'
+            }
+        } catch {
+            Write-LogMessage -API 'CustomDataSync' -tenant $TenantFilter -message "Custom data sync failed: $($_.Exception.Message)" -Sev 'Error' -LogData (Get-CippException -Exception $_)
+            throw
         }
     }
 }

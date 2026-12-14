@@ -21,6 +21,7 @@ BeforeAll {
     function Test-CIPPAccessUserRole { param($User) $User }
     function Get-CippRequestAllowedPermissions { }
     function Test-CIPPAccess { param($Request, [switch]$TenantList) }
+    function Clear-CippAccessScopeCache { }
 
     . $FunctionPath
 
@@ -43,6 +44,43 @@ BeforeAll {
     function New-Row {
         param([string]$Table, [string]$RowKey = 'probe')
         [pscustomobject]@{ table = $Table; PartitionKey = 'probe'; RowKey = $RowKey }
+    }
+}
+
+Describe 'Invoke-ExecRestoreBackup selection' {
+    BeforeEach {
+        $script:Written = [System.Collections.Generic.List[string]]::new()
+        Mock Get-CippTable { @{ TableName = $tablename } }
+        Mock Add-AzDataTableEntity { $script:Written.Add("$($TableName)|$($Entity.PartitionKey)|$($Entity.RowKey)") }
+        Mock Get-CippRequestAllowedPermissions { , @('CIPP.AppSettings.ReadWrite') }
+        Mock Test-CIPPAccess { @('AllTenants') }
+        Mock Write-LogMessage {}
+        $script:Rows = @(
+            [pscustomobject]@{ table = 'Domains'; PartitionKey = 'd'; RowKey = 'one' }
+            [pscustomobject]@{ table = 'Domains'; PartitionKey = 'd'; RowKey = 'two' }
+            [pscustomobject]@{ table = 'templates'; PartitionKey = 'CATemplate'; RowKey = 'ca1' }
+            [pscustomobject]@{ table = 'templates'; PartitionKey = 'CATemplate'; RowKey = 'ca2' }
+            [pscustomobject]@{ table = 'TenantGroups'; PartitionKey = 'g'; RowKey = 'grp' }
+        )
+        Mock Get-CIPPBackup { [pscustomobject]@{ Backup = ($script:Rows | ConvertTo-Json -Compress) } }
+    }
+
+    It 'restores whole categories by type and single rows by key' {
+        $Body = [pscustomobject]@{ BackupName = 'CippBackup_2026-11-25-0100'; SelectedTypes = @('Domains'); SelectedItems = @('templates|CATemplate|ca2') }
+        $null = Invoke-ExecRestoreBackup -Request (New-TestRequest -Body $Body -HeaderRoles 'admin') -TriggerMetadata $null
+        @($script:Written) | Should -Be @('Domains|d|one', 'Domains|d|two', 'templates|CATemplate|ca2')
+    }
+
+    It 'restores nothing when both lists are empty' {
+        $Body = [pscustomobject]@{ BackupName = 'CippBackup_2026-11-25-0100'; SelectedTypes = @(); SelectedItems = @() }
+        $null = Invoke-ExecRestoreBackup -Request (New-TestRequest -Body $Body -HeaderRoles 'admin') -TriggerMetadata $null
+        $script:Written.Count | Should -Be 0
+    }
+
+    It 'restores everything when no selection is sent' {
+        $Body = [pscustomobject]@{ BackupName = 'CippBackup_2026-11-25-0100' }
+        $null = Invoke-ExecRestoreBackup -Request (New-TestRequest -Body $Body -HeaderRoles 'admin') -TriggerMetadata $null
+        $script:Written.Count | Should -Be 5
     }
 }
 
@@ -148,5 +186,35 @@ Describe 'Invoke-ExecRestoreBackup table access' {
             $Response.StatusCode | Should -Be 403
             $script:Written.Count | Should -Be 0
         }
+    }
+}
+
+Describe 'Invoke-ExecRestoreBackup DLP template completeness mark' {
+    BeforeEach {
+        $script:Entities = [System.Collections.Generic.List[object]]::new()
+        Mock Get-CippTable { @{ TableName = $tablename } }
+        Mock Add-AzDataTableEntity { $script:Entities.Add($Entity) }
+        Mock Get-CippRequestAllowedPermissions { , @('CIPP.AppSettings.ReadWrite') }
+        Mock Test-CIPPAccess { @('AllTenants') }
+        Mock Write-LogMessage {}
+        $script:Json = "{`n  `"name`": `"Finance DLP`"`n}"
+        $script:Hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($script:Json))).ToLowerInvariant()
+        $script:DlpRow = [pscustomobject]@{ table = 'templates'; PartitionKey = 'DlpCompliancePolicyTemplate'; RowKey = 'dlp1'; JSON = $script:Json; CompleteSnapshotHash = $script:Hash }
+    }
+
+    It 'drops the mark from a template restored from an uploaded backup file' {
+        $null = Invoke-ExecRestoreBackup -Request (New-TestRequest -Body @($script:DlpRow) -HeaderRoles 'admin') -TriggerMetadata $null
+        $script:Entities.Count | Should -Be 1
+        $script:Entities[0].JSON | Should -BeExactly $script:Json
+        $script:Entities[0].Keys | Should -Not -Contain 'CompleteSnapshotHash'
+    }
+
+    It 'keeps the mark on a template restored from one of this CIPP''s stored backups' {
+        $Stored = @($script:DlpRow) | ConvertTo-Json -Compress
+        Mock Get-CIPPBackup { [pscustomobject]@{ Backup = $Stored } }
+        $null = Invoke-ExecRestoreBackup -Request (New-TestRequest -Body ([pscustomobject]@{ BackupName = 'CippBackup_x' }) -HeaderRoles 'admin') -TriggerMetadata $null
+        $script:Entities.Count | Should -Be 1
+        $script:Entities[0].JSON | Should -BeExactly $script:Json
+        $script:Entities[0].CompleteSnapshotHash | Should -BeExactly $script:Hash
     }
 }

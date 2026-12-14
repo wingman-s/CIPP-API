@@ -34,14 +34,17 @@ function Get-CIPPBaselineSpamFilterPolicyState {
 
     $V = $Item.Variables
     $Configured = if ([string]::IsNullOrWhiteSpace("$($V.name)")) { 'CIPP Default Spam Filter Policy' } else { "$($V.name)" }
-    $PolicyCandidates = @($Configured, 'Default Spam Filter Policy', 'Default')
-    $ExistingPolicy = @($Policies | Where-Object { $PolicyCandidates -contains "$($_.Name)" }) | Select-Object -First 1
+    # An exact name wins. Only a built-in alias falls back to the Default policy; a custom name is created.
+    $ExistingPolicy = $Policies.Where({ "$($_.Name)" -eq $Configured }, 'First')[0]
+    if ($null -eq $ExistingPolicy -and $Configured -in @('CIPP Default Spam Filter Policy', 'Default Spam Filter Policy', 'Default', 'Anti-spam inbound policy')) {
+        $ExistingPolicy = $Policies.Where({ $_.IsDefault -eq $true }, 'First')[0] ?? $Policies.Where({ "$($_.Name)" -eq 'Default' }, 'First')[0]
+    }
     $PolicyName = if ($ExistingPolicy.Name) { "$($ExistingPolicy.Name)" } else { $Configured }
-    $IsDefaultPolicy = $PolicyName -eq 'Default'
+    $IsDefaultPolicy = $ExistingPolicy.IsDefault -eq $true -or $PolicyName -eq 'Default'
 
-    $Policy = @($Policies | Where-Object { "$($_.Name)" -eq $PolicyName }) | Select-Object -First 1
+    $Policy = @($Policies.Where({ "$($_.Name)" -eq $PolicyName })) | Select-Object -First 1
     # The classic keys the rule on the POLICY name, not a "<policy> Rule" name.
-    $Rule = @($Rules | Where-Object { "$($_.Name)" -eq $PolicyName }) | Select-Object -First 1
+    $Rule = @($Rules.Where({ "$($_.Name)" -eq $PolicyName })) | Select-Object -First 1
 
     $OnOff = { param($Value) if ($Value -eq $true) { 'On' } else { 'Off' } }
     $SplitList = { param($Value, $Case)
@@ -171,6 +174,7 @@ function Get-CIPPBaselineSpamFilterPolicyState {
     $Current | Add-Member -NotePropertyName 'ruleLinkedPolicy' -NotePropertyValue "$($Rule.HostedContentFilterPolicy)"
     $Current | Add-Member -NotePropertyName 'acceptedDomains' -NotePropertyValue @($AcceptedDomains)
     $Current | Add-Member -NotePropertyName 'skipRule' -NotePropertyValue $IsDefaultPolicy
+    $Current.PSObject.Properties.Add([psnoteproperty]::new('enableRule', (-not $IsDefaultPolicy -and "$($Rule.State)" -eq 'Disabled')))
     # DERIVED write params the static remediate spec cannot express (On/Off strings from
     # switches). Same derivation as the graded Expected above, so grade and write can
     # never disagree - these were graded but never written, drifting forever.
